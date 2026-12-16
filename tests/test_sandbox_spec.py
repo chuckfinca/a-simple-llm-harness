@@ -54,3 +54,9 @@ class TestDefaultImage:
         result = run_python(code)
         assert result["exit_code"] == 0, result["stderr"]
         assert result["stdout"].strip() == "no cv2"
+
+
+def test_description_says_each_call_starts_fresh():
+    # Opus 5.5 lost 12 of 36 calls to NameErrors when this wasn't said (piano FINDINGS, 2026-12-16).
+    description = run_python_definition()["function"]["description"]
+    assert "fresh process" in description
