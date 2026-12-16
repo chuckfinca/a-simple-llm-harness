@@ -17,6 +17,11 @@ class Turn:
     cost: float | None = None
     finish_reason: str = ""
     response_model: str = ""
+    # Parts of prompt_tokens / completion_tokens, not additions to them
+    # (see llm_harness.usage).
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    image_tokens: int = 0
 
 
 @dataclass
@@ -44,6 +49,18 @@ class Trace:
     @property
     def cached_tokens(self) -> int:
         return sum(t.cached_tokens for t in self.turns)
+
+    @property
+    def cache_write_tokens(self) -> int:
+        return sum(t.cache_write_tokens for t in self.turns)
+
+    @property
+    def reasoning_tokens(self) -> int:
+        return sum(t.reasoning_tokens for t in self.turns)
+
+    @property
+    def image_tokens(self) -> int:
+        return sum(t.image_tokens for t in self.turns)
 
     @property
     def latency_s(self) -> float:

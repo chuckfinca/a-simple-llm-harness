@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from llm_harness.types import Message
+from llm_harness.usage import extract_token_usage
 
 logger = logging.getLogger(__name__)
 
@@ -41,24 +42,21 @@ class CompletionResult:
     cost: float | None
     model: str
     raw: Any
+    reasoning_tokens: int | None = None
+    cache_write_tokens: int | None = None
 
 
 def extract_usage(response: Any) -> tuple[int | None, int | None, int | None]:
     """(prompt_tokens, completion_tokens, cached_tokens); each ``None``
     when the provider didn't report it, distinct from an explicit 0."""
-    usage = getattr(response, "usage", None)
-    if not usage:
-        return None, None, None
-    prompt_tokens = getattr(usage, "prompt_tokens", None)
-    completion_tokens = getattr(usage, "completion_tokens", None)
-    details = getattr(usage, "prompt_tokens_details", None)
-    cached_tokens = getattr(details, "cached_tokens", None) if details is not None else None
-    return prompt_tokens, completion_tokens, cached_tokens
+    usage = extract_token_usage(response)
+    return usage.prompt_tokens, usage.completion_tokens, usage.cached_tokens
 
 
 def extract_cost(response: Any) -> float | None:
-    """USD cost litellm attached to the response, else its price-table
-    estimate, else None (unknown model / free tier).
+    """USD cost litellm attached to the response, else the cost the
+    provider reported in its usage (OpenRouter), else litellm's
+    price-table estimate, else None (unknown model / free tier).
 
     The price-table estimate can fail for reasons unrelated to the
     completion itself (model missing from litellm's price table, a
@@ -70,6 +68,11 @@ def extract_cost(response: Any) -> float | None:
     cost = getattr(response, "_hidden_params", {}).get("response_cost")
     if cost is not None:
         return float(cost)
+    # OpenRouter puts the charged amount in usage.cost; litellm usually
+    # copies it to response_cost, but not on every path.
+    reported = getattr(getattr(response, "usage", None), "cost", None)
+    if isinstance(reported, int | float):
+        return float(reported)
     try:
         import litellm
 
@@ -99,14 +102,16 @@ def simple_completion(
     response = litellm.completion(model=model, messages=messages, **kwargs)
     latency_s = time.monotonic() - started
 
-    prompt_tokens, completion_tokens, cached_tokens = extract_usage(response)
+    usage = extract_token_usage(response)
     return CompletionResult(
         content=response.choices[0].message.content,
-        prompt_tokens=prompt_tokens,
-        completion_tokens=completion_tokens,
-        cached_tokens=cached_tokens,
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+        cached_tokens=usage.cached_tokens,
         latency_s=latency_s,
         cost=extract_cost(response),
         model=getattr(response, "model", "") or model,
         raw=response,
+        reasoning_tokens=usage.reasoning_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
     )

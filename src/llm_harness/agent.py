@@ -6,7 +6,7 @@ from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Any
 
-from llm_harness.completion import extract_cost, extract_usage
+from llm_harness.completion import extract_cost
 from llm_harness.host_tools import (
     HostTool,
     ToolResult,
@@ -27,6 +27,7 @@ from llm_harness.types import (
     ToolDef,
     ToolResultEvent,
 )
+from llm_harness.usage import extract_token_usage
 
 
 def _parse_response_message(response: Any) -> Message:
@@ -90,18 +91,21 @@ def _snapshot_scratch(scratch_dir: Path) -> dict[str, str]:
 
 
 def _record_turn(response: Any, elapsed: float, trace: Trace) -> None:
-    prompt_tokens, completion_tokens, cached_tokens = extract_usage(response)
+    usage = extract_token_usage(response)
     trace.turns.append(
         Turn(
             # Turn's counters get summed across the whole trace
             # (AgentRun.prompt_tokens etc.), so they stay concrete
-            # ints here — extract_usage's None (provider didn't
+            # ints here — the usage's None (provider didn't
             # report) folds to 0 at this aggregation boundary rather
             # than earlier, where CompletionResult callers still need
             # to tell "unreported" apart from "reported as zero".
-            prompt_tokens=prompt_tokens or 0,
-            completion_tokens=completion_tokens or 0,
-            cached_tokens=cached_tokens or 0,
+            prompt_tokens=usage.prompt_tokens or 0,
+            completion_tokens=usage.completion_tokens or 0,
+            cached_tokens=usage.cached_tokens or 0,
+            cache_write_tokens=usage.cache_write_tokens or 0,
+            reasoning_tokens=usage.reasoning_tokens or 0,
+            image_tokens=usage.image_tokens or 0,
             latency_s=round(elapsed, 2),
             cost=extract_cost(response),
             finish_reason=getattr(response.choices[0], "finish_reason", "") or "",
