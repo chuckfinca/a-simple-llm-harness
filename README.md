@@ -28,6 +28,10 @@ src/llm_harness/
   page_images.py  Input file or folder → page images (images, PDF, TIFF, bundles)
   page_bundle.py  Read a page bundle's manifest
   file_kinds.py   Detect a file's type from its content
+  usage.py        Token counts from a response (cached, cache writes, reasoning, images)
+  pricing.py      Price token counts at OpenRouter's published rates
+  image_tokens.py Image input tokens per provider, from the image's size
+  estimate.py     Dry cost estimate of a planned agent run
   prompt.py       System prompt assembly
   telemetry.py    Trace and turn dataclasses
   trace_viewer.py Render traces as HTML
@@ -53,6 +57,17 @@ its sandbox path, optionally with a crop box and a size, and sees it.
 HEIC, WebP, GIF, BMP, multi-page TIFF, PDF, or a page bundle) into PNG
 pages, detecting types by content and reporting anything else as
 skipped.
+
+## Tokens and cost
+
+Every turn of a trace records prompt, completion, cached, cache-write and
+reasoning tokens, and the cost the provider reported. Image tokens are
+part of the prompt tokens. `pricing.fetch_openrouter_rate_card()` fetches
+today's rates (free, no key) and records when; `price_trace(trace, card)`
+recomputes a run's cost from its tokens, to check the bill.
+`estimate.estimate_agent_run(plan, rates, image_tokens)` prices a planned
+run before any model is called, with and without prompt caching; the
+image-token formulas and their sources are in `image_tokens.py`.
 
 ## Eval
 

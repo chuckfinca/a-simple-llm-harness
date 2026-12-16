@@ -26,7 +26,7 @@ load_dotenv()
 
 pytestmark = pytest.mark.integration
 
-SECRET_CODE = "7319"
+HIDDEN_NUMBER = "7319"
 
 
 def _vision_models() -> list[str]:
@@ -40,7 +40,7 @@ def _image_with_code(path: Path) -> None:
     image = Image.new("RGB", (3000, 2000), "white")
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default(size=28)
-    draw.text((2700, 1900), SECRET_CODE, fill="black", font=font)
+    draw.text((2700, 1900), HIDDEN_NUMBER, fill="black", font=font)
     image.save(path)
 
 
@@ -72,4 +72,4 @@ def test_model_reads_code_through_view_image(model: str, tmp_path: Path) -> None
 
     used = [call["name"] for call in agent_run.trace.tool_calls]
     assert VIEW_IMAGE_TOOL_NAME in used
-    assert SECRET_CODE in (agent_run.trace.answer or "")
+    assert HIDDEN_NUMBER in (agent_run.trace.answer or "")
