@@ -23,12 +23,36 @@ src/llm_harness/
   agent.py        Agent loop — calls LLM, executes tools, yields events
   sandbox.py      Docker container execution
   tools.py        Tool definitions and dispatch
+  host_tools.py   Caller-registered tools that run on the host
+  image_view.py   view_image host tool: show the model an image or a crop
+  page_images.py  Input file or folder → page images (images, PDF, TIFF, bundles)
+  page_bundle.py  Read a page bundle's manifest
+  file_kinds.py   Detect a file's type from its content
   prompt.py       System prompt assembly
   telemetry.py    Trace and turn dataclasses
   trace_viewer.py Render traces as HTML
   types.py        Event types
   display.py      Terminal output
 ```
+
+## Images and host tools
+
+The sandbox mounts the workspace read-only at `/workspace`, the
+scratchpad at `/scratchpad`, and, when `run_agent_loop(output_dir=...)`
+is given, a writable `/output` for files the caller collects.
+
+Callers can register their own tools with
+`run_agent_loop(host_tools=[HostTool(...)])`. A host tool runs on the
+host and may return images (`ToolResult(text, images)`). Images are sent
+in a user message after the turn's tool results rather than inside them,
+because some providers accept only text in a tool result.
+
+`view_image_tool(mounts)` is one such tool: the model names an image by
+its sandbox path, optionally with a crop box and a size, and sees it.
+`collect_pages(source, out_dir)` turns a file or folder (JPEG, PNG,
+HEIC, WebP, GIF, BMP, multi-page TIFF, PDF, or a page bundle) into PNG
+pages, detecting types by content and reporting anything else as
+skipped.
 
 ## Eval
 
@@ -84,4 +108,12 @@ interactive trace viewer.
 uv run pytest
 uv run ruff check .
 uv run mypy src/
+```
+
+Integration tests make real API calls and are opt-in:
+
+```
+uv run pytest -m integration tests/test_retrieval_grounding.py   # needs LH_MODEL
+LH_VISION_MODELS=openrouter/anthropic/claude-haiku-5.5,openrouter/openai/gpt-6-luna \
+    uv run pytest -m integration tests/test_image_view_providers.py
 ```
