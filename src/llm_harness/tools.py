@@ -9,6 +9,7 @@ from PIL import Image
 
 from llm_harness.host_tools import ImageAttachment, ToolResult
 from llm_harness.sandbox import run_python as _docker_run_python
+from llm_harness.sandbox_spec import DEFAULT_SANDBOX, PYTHON_VERSION, SandboxSpec
 from llm_harness.types import SandboxFunc
 
 MAX_OUTPUT_CHARS = 4000
@@ -17,22 +18,26 @@ MAX_OUTPUT_CHARS = 4000
 MAX_SHOWN_PER_RUN = 4
 MAX_SHOWN_SIZE = 2048
 
-RUN_PYTHON_DESCRIPTION = (
-    "Run Python 3.12 in an offline sandbox (no network, 30 s, 1 GB). Files, when "
-    "provided: /workspace (inputs, read-only), /scratchpad and /output (writable). "
-    "Installed: numpy, scipy, pandas, duckdb, Pillow, OpenCV (cv2), scikit-image, "
-    "matplotlib. Printed output comes back as text. To look at an image you made or "
-    "changed (a crop, an enhanced, thresholded or annotated picture, a plot), call "
-    "show(x) after `from show import show`, with a PIL image, numpy array, matplotlib "
-    f"figure or file path: up to {MAX_SHOWN_PER_RUN} per run come back to you as images."
-)
 
-TOOL_DEFINITIONS: list[dict[str, Any]] = [
-    {
+def run_python_definition(spec: SandboxSpec = DEFAULT_SANDBOX) -> dict[str, Any]:
+    """The run_python tool as the model sees it, describing what ``spec`` has."""
+    showable = "a PIL image, numpy array, matplotlib figure or file path"
+    if not spec.has("matplotlib"):
+        showable = "a PIL image, numpy array or file path"
+    description = (
+        f"Run Python {PYTHON_VERSION} in an offline sandbox (no network, "
+        f"{spec.timeout_seconds} s, {spec.memory_mb} MB). Files, when provided: "
+        "/workspace (inputs, read-only), /scratchpad and /output (writable). "
+        f"Installed: {spec.installed()}. Printed output comes back as text. To look "
+        "at an image you made or changed (a crop, an enhanced or annotated picture, "
+        f"a plot), call show(x) after `from show import show`, with {showable}: "
+        f"up to {MAX_SHOWN_PER_RUN} per run come back to you as images."
+    )
+    return {
         "type": "function",
         "function": {
             "name": "run_python",
-            "description": RUN_PYTHON_DESCRIPTION,
+            "description": description,
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -44,8 +49,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "required": ["code"],
             },
         },
-    },
-]
+    }
+
+
+TOOL_DEFINITIONS: list[dict[str, Any]] = [run_python_definition()]
 
 
 def execute_tool(

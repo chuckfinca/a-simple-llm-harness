@@ -9,6 +9,8 @@ from typing import Any
 
 from PIL import Image
 
+from llm_harness.sandbox import docker_sandbox
+from llm_harness.sandbox_spec import IMAGE_WORK_PACKAGES, SandboxSpec
 from llm_harness.tools import MAX_SHOWN_PER_RUN, MAX_SHOWN_SIZE, run_tool
 from llm_harness.types import SandboxResult
 
@@ -82,7 +84,12 @@ class TestShowInTheDockerSandbox:
             "show('/workspace/page.png', 'by path')\n"
             "print(skimage.__version__ is not None)\n"
         )
-        result = run_tool("run_python", json.dumps({"code": code}), workspace=tmp_path)
+        result = run_tool(
+            "run_python",
+            json.dumps({"code": code}),
+            workspace=tmp_path,
+            sandbox_fn=docker_sandbox(SandboxSpec(IMAGE_WORK_PACKAGES, memory_mb=1024)),
+        )
         report = json.loads(result.text)
         assert report["exit_code"] == 0, report["stderr"]
         assert report["shown"] == [

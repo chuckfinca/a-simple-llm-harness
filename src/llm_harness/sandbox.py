@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import subprocess
 import sys
 import tempfile
@@ -8,33 +7,12 @@ import time
 import uuid
 from pathlib import Path
 
-from llm_harness.types import SandboxResult
+from llm_harness.sandbox_spec import BUILD_CONTEXT_DIR, DEFAULT_SANDBOX, SandboxSpec
+from llm_harness.types import SandboxFunc, SandboxResult
 
-IMAGE_REPOSITORY = "llm-harness-sandbox"
-TIMEOUT_SECONDS = 30
+# The default spec's limit; kept here because callers import it.
+TIMEOUT_SECONDS = DEFAULT_SANDBOX.timeout_seconds
 CONTAINER_PREFIX = "lh-sandbox-"
-# Bundled inside the package (not a sibling of the repo root) so the
-# Docker build context ships with every install — a consumer installing
-# `llm_harness` as a regular dependency (atelier's `path = "../harness"`)
-# only gets what's under src/llm_harness/; a path climbing out to the
-# repo root worked only when running from the harness repo's own
-# checkout and silently broke for every other consumer.
-DOCKERFILE_DIR = Path(__file__).resolve().parent / "docker"
-
-
-# Tagged by the build context's contents (the Dockerfile and the files it
-# copies in): an image built from an older context has a different tag,
-# so a change (a new package, a new show.py) gets built instead of
-# silently reusing the stale image.
-def _context_digest() -> str:
-    digest = hashlib.sha256()
-    for path in sorted(DOCKERFILE_DIR.iterdir()):
-        if path.is_file():
-            digest.update(path.name.encode() + b"\0" + path.read_bytes())
-    return digest.hexdigest()[:12]
-
-
-IMAGE_NAME = f"{IMAGE_REPOSITORY}:{_context_digest()}"
 # Images the code shows (show.py) are written here inside the container.
 SHOWN_MOUNT = "/shown"
 SHOWN_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -43,8 +21,8 @@ DAEMON_WAIT_SECONDS = 90
 DAEMON_POLL_INTERVAL = 2
 MACOS_DOCKER_APP = Path("/Applications/Docker.app")
 
-# Avoid re-checking/rebuilding the Docker image on every tool call
-_image_ready = False
+# Image names already checked or built, so a tool call doesn't ask Docker again.
+_images_ready: set[str] = set()
 
 
 def _daemon_reachable() -> bool:
@@ -91,38 +69,38 @@ def ensure_docker_daemon() -> None:
     )
 
 
-def ensure_sandbox_image() -> None:
-    global _image_ready
-    if _image_ready:
+def ensure_sandbox_image(spec: SandboxSpec = DEFAULT_SANDBOX) -> None:
+    image = spec.image_name
+    if image in _images_ready:
         return
 
     ensure_docker_daemon()
 
     result = subprocess.run(
-        ["docker", "images", "-q", IMAGE_NAME],
+        ["docker", "images", "-q", image],
         capture_output=True,
         text=True,
         timeout=10,
     )
-    if result.stdout.strip():
-        _image_ready = True
-        return
-
-    print(f"Building sandbox image ({IMAGE_NAME})...")
-    subprocess.run(
-        ["docker", "build", "-t", IMAGE_NAME, str(DOCKERFILE_DIR)],
-        check=True,
-        timeout=300,
-    )
-    _image_ready = True
+    if not result.stdout.strip():
+        print(f"Building sandbox image ({image})...")
+        subprocess.run(
+            ["docker", "build", "-t", image, "-f", "-", str(BUILD_CONTEXT_DIR)],
+            input=spec.dockerfile(),
+            text=True,
+            check=True,
+            timeout=600,
+        )
+    _images_ready.add(image)
 
 
 def _docker_run(
+    spec: SandboxSpec,
     volumes: list[tuple[str, str]],
     writable_volumes: list[tuple[str, str]],
     command: list[str],
     *,
-    timeout: int = TIMEOUT_SECONDS,
+    timeout: int,
 ) -> subprocess.CompletedProcess[str]:
     container_name = f"{CONTAINER_PREFIX}{uuid.uuid4().hex[:12]}"
     volume_args = []
@@ -143,13 +121,10 @@ def _docker_run(
                 "--network=none",
                 "--read-only",
                 "--tmpfs=/tmp:size=64m",
-                # A 24-megapixel phone photo is 73 MB as an RGB array, and
-                # image work makes float copies of it (4x as float32): an estimate, not a
-                # measured failure, that 512 MB would run short.
-                "--memory=1g",
+                f"--memory={spec.memory_mb}m",
                 "--pids-limit=100",
                 *volume_args,
-                IMAGE_NAME,
+                spec.image_name,
                 *command,
             ],
             capture_output=True,
@@ -171,9 +146,12 @@ def run_python(
     workspace: Path | None = None,
     scratch_dir: Path | None = None,
     output_dir: Path | None = None,
-    timeout: int = TIMEOUT_SECONDS,
+    timeout: int | None = None,
+    spec: SandboxSpec = DEFAULT_SANDBOX,
 ) -> SandboxResult:
-    ensure_sandbox_image()
+    """Run ``code`` in a fresh container built from ``spec``; ``timeout``
+    defaults to the spec's."""
+    ensure_sandbox_image(spec)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         script_path = Path(tmpdir) / "script.py"
@@ -196,10 +174,11 @@ def run_python(
 
         try:
             result = _docker_run(
+                spec,
                 volumes=volumes,
                 writable_volumes=writable_volumes,
                 command=["python", "/home/sandbox/script.py"],
-                timeout=timeout,
+                timeout=timeout or spec.timeout_seconds,
             )
             return {
                 "stdout": result.stdout,
@@ -223,3 +202,24 @@ def _collect_shown(shown_dir: Path) -> list[tuple[str, bytes]]:
         for path in sorted(shown_dir.iterdir())
         if path.is_file() and path.suffix.lower() in SHOWN_SUFFIXES
     ]
+
+
+def docker_sandbox(spec: SandboxSpec) -> SandboxFunc:
+    """A ``sandbox_fn`` for ``run_agent_loop`` that runs code in ``spec``'s image."""
+
+    def run(
+        code: str,
+        *,
+        workspace: Path | None = None,
+        scratch_dir: Path | None = None,
+        output_dir: Path | None = None,
+    ) -> SandboxResult:
+        return run_python(
+            code,
+            workspace=workspace,
+            scratch_dir=scratch_dir,
+            output_dir=output_dir,
+            spec=spec,
+        )
+
+    return run
