@@ -9,6 +9,9 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "litellm>=1.60",
+    "pillow>=11",
+    "pillow-heif>=0.20",
+    "pypdfium2>=4.30",
     "rich>=14",
     "tenacity>=9.1.4",
 ]
