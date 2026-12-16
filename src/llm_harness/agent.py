@@ -15,7 +15,7 @@ from llm_harness.host_tools import (
     text_for_tool_message,
 )
 from llm_harness.telemetry import AgentRun, Trace, Turn
-from llm_harness.tools import execute_tool
+from llm_harness.tools import run_tool
 from llm_harness.types import (
     AgentEvent,
     CompletionFunc,
@@ -126,15 +126,13 @@ def _run_tool(
 ) -> ToolResult:
     if name in host_tools:
         return call_host_tool(host_tools[name], arguments_json)
-    return ToolResult(
-        text=execute_tool(
-            name,
-            arguments_json,
-            workspace=workspace,
-            scratch_dir=scratch_dir,
-            output_dir=output_dir,
-            sandbox_fn=sandbox_fn,
-        )
+    return run_tool(
+        name,
+        arguments_json,
+        workspace=workspace,
+        scratch_dir=scratch_dir,
+        output_dir=output_dir,
+        sandbox_fn=sandbox_fn,
     )
 
 

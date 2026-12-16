@@ -1,20 +1,38 @@
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
+from llm_harness.host_tools import ImageAttachment, ToolResult
 from llm_harness.sandbox import run_python as _docker_run_python
 from llm_harness.types import SandboxFunc
 
 MAX_OUTPUT_CHARS = 4000
+# Images show() sends back per run, and their longest side: like
+# view_image's largest view, big enough to read, small enough to afford.
+MAX_SHOWN_PER_RUN = 4
+MAX_SHOWN_SIZE = 2048
+
+RUN_PYTHON_DESCRIPTION = (
+    "Run Python 3.12 in an offline sandbox (no network, 30 s, 1 GB). Files, when "
+    "provided: /workspace (inputs, read-only), /scratchpad and /output (writable). "
+    "Installed: numpy, scipy, pandas, duckdb, Pillow, OpenCV (cv2), scikit-image, "
+    "matplotlib. Printed output comes back as text. To look at an image you made or "
+    "changed (a crop, an enhanced, thresholded or annotated picture, a plot), call "
+    "show(x) after `from show import show`, with a PIL image, numpy array, matplotlib "
+    f"figure or file path: up to {MAX_SHOWN_PER_RUN} per run come back to you as images."
+)
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
             "name": "run_python",
-            "description": "Execute Python code in a sandboxed container.",
+            "description": RUN_PYTHON_DESCRIPTION,
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -39,25 +57,68 @@ def execute_tool(
     output_dir: Path | None = None,
     sandbox_fn: SandboxFunc | None = None,
 ) -> str:
+    return run_tool(
+        name,
+        arguments_json,
+        workspace=workspace,
+        scratch_dir=scratch_dir,
+        output_dir=output_dir,
+        sandbox_fn=sandbox_fn,
+    ).text
+
+
+def run_tool(
+    name: str,
+    arguments_json: str,
+    *,
+    workspace: Path | None = None,
+    scratch_dir: Path | None = None,
+    output_dir: Path | None = None,
+    sandbox_fn: SandboxFunc | None = None,
+) -> ToolResult:
+    """Like ``execute_tool``, with the images ``run_python``'s code showed."""
     try:
         args: dict[str, Any] = json.loads(arguments_json) if arguments_json else {}
     except json.JSONDecodeError:
-        return json.dumps({"error": f"Invalid JSON arguments: {arguments_json}"})
-
-    if name == "run_python":
-        fn = sandbox_fn or _docker_run_python
-        mounts: dict[str, Path] = {}
-        # Passed only when set, so sandbox functions written before
-        # output_dir existed keep working.
-        if output_dir is not None:
-            mounts["output_dir"] = output_dir
-        result = fn(
-            args.get("code", ""), workspace=workspace, scratch_dir=scratch_dir, **mounts
+        return ToolResult(
+            json.dumps({"error": f"Invalid JSON arguments: {arguments_json}"})
         )
-        result["stdout"] = _truncate(result["stdout"])
-        result["stderr"] = _truncate(result["stderr"])
-        return json.dumps(result)
-    return json.dumps({"error": f"Unknown tool: {name}"})
+    if name != "run_python":
+        return ToolResult(json.dumps({"error": f"Unknown tool: {name}"}))
+
+    fn = sandbox_fn or _docker_run_python
+    mounts: dict[str, Path] = {}
+    # Passed only when set, so sandbox functions written before
+    # output_dir existed keep working.
+    if output_dir is not None:
+        mounts["output_dir"] = output_dir
+    result = fn(
+        args.get("code", ""), workspace=workspace, scratch_dir=scratch_dir, **mounts
+    )
+    shown = list(result.pop("shown", []))
+    report: dict[str, Any] = dict(result)
+    report["stdout"] = _truncate(result["stdout"])
+    report["stderr"] = _truncate(result["stderr"])
+    images = [_shown_image(name, data) for name, data in shown[:MAX_SHOWN_PER_RUN]]
+    if shown:
+        report["shown"] = [name for name, _ in shown[:MAX_SHOWN_PER_RUN]]
+    if len(shown) > MAX_SHOWN_PER_RUN:
+        report["not_shown"] = (
+            f"{len(shown) - MAX_SHOWN_PER_RUN} more; at most {MAX_SHOWN_PER_RUN} per run"
+        )
+    return ToolResult(json.dumps(report), images)
+
+
+def _shown_image(name: str, data: bytes) -> ImageAttachment:
+    with Image.open(io.BytesIO(data)) as image:
+        image.load()
+        if max(image.size) > MAX_SHOWN_SIZE:
+            image.thumbnail((MAX_SHOWN_SIZE, MAX_SHOWN_SIZE), Image.Resampling.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+    return ImageAttachment(
+        buffer.getvalue(), "image/png", caption=f"shown by run_python: {name}"
+    )
 
 
 def _truncate(text: str) -> str:

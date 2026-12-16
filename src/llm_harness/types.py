@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 
 class ToolCallFunction(TypedDict):
@@ -64,6 +64,9 @@ class SandboxResult(TypedDict):
     stderr: str
     exit_code: int
     timed_out: bool
+    # Images the code passed to show(), as (file name, PNG bytes), in the
+    # order shown. Absent from sandboxes that can't show images.
+    shown: NotRequired[list[tuple[str, bytes]]]
 
 
 class SandboxFunc(Protocol):

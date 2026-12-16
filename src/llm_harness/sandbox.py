@@ -20,13 +20,24 @@ CONTAINER_PREFIX = "lh-sandbox-"
 # repo root worked only when running from the harness repo's own
 # checkout and silently broke for every other consumer.
 DOCKERFILE_DIR = Path(__file__).resolve().parent / "docker"
-# Tagged by the Dockerfile's contents: an image built from an older
-# Dockerfile has a different tag, so a change (a new package) gets
-# built instead of silently reusing the stale image.
-IMAGE_NAME = (
-    f"{IMAGE_REPOSITORY}:"
-    f"{hashlib.sha256((DOCKERFILE_DIR / 'Dockerfile').read_bytes()).hexdigest()[:12]}"
-)
+
+
+# Tagged by the build context's contents (the Dockerfile and the files it
+# copies in): an image built from an older context has a different tag,
+# so a change (a new package, a new show.py) gets built instead of
+# silently reusing the stale image.
+def _context_digest() -> str:
+    digest = hashlib.sha256()
+    for path in sorted(DOCKERFILE_DIR.iterdir()):
+        if path.is_file():
+            digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+IMAGE_NAME = f"{IMAGE_REPOSITORY}:{_context_digest()}"
+# Images the code shows (show.py) are written here inside the container.
+SHOWN_MOUNT = "/shown"
+SHOWN_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 
 DAEMON_WAIT_SECONDS = 90
 DAEMON_POLL_INTERVAL = 2
@@ -132,7 +143,10 @@ def _docker_run(
                 "--network=none",
                 "--read-only",
                 "--tmpfs=/tmp:size=64m",
-                "--memory=512m",
+                # A 24-megapixel phone photo is 73 MB as an RGB array, and
+                # image work makes float copies of it (4x as float32): an estimate, not a
+                # measured failure, that 512 MB would run short.
+                "--memory=1g",
                 "--pids-limit=100",
                 *volume_args,
                 IMAGE_NAME,
@@ -176,6 +190,9 @@ def run_python(
             writable_volumes.append((str(scratch_dir), "/scratchpad"))
         if output_dir is not None:
             writable_volumes.append((str(output_dir), "/output"))
+        shown_dir = Path(tmpdir) / "shown"
+        shown_dir.mkdir()
+        writable_volumes.append((str(shown_dir), SHOWN_MOUNT))
 
         try:
             result = _docker_run(
@@ -189,6 +206,7 @@ def run_python(
                 "stderr": result.stderr,
                 "exit_code": result.returncode,
                 "timed_out": False,
+                "shown": _collect_shown(shown_dir),
             }
         except subprocess.TimeoutExpired:
             return {
@@ -197,3 +215,11 @@ def run_python(
                 "exit_code": -1,
                 "timed_out": True,
             }
+
+
+def _collect_shown(shown_dir: Path) -> list[tuple[str, bytes]]:
+    return [
+        (path.name, path.read_bytes())
+        for path in sorted(shown_dir.iterdir())
+        if path.is_file() and path.suffix.lower() in SHOWN_SUFFIXES
+    ]
