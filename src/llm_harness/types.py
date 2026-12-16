@@ -73,6 +73,7 @@ class SandboxFunc(Protocol):
         *,
         workspace: Path | None = None,
         scratch_dir: Path | None = None,
+        output_dir: Path | None = None,
     ) -> SandboxResult: ...
 
 

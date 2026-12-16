@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from llm_harness.types import SandboxResult
 
-IMAGE_NAME = "llm-harness-sandbox"
+IMAGE_REPOSITORY = "llm-harness-sandbox"
 TIMEOUT_SECONDS = 30
 CONTAINER_PREFIX = "lh-sandbox-"
 # Bundled inside the package (not a sibling of the repo root) so the
@@ -19,6 +20,13 @@ CONTAINER_PREFIX = "lh-sandbox-"
 # repo root worked only when running from the harness repo's own
 # checkout and silently broke for every other consumer.
 DOCKERFILE_DIR = Path(__file__).resolve().parent / "docker"
+# Tagged by the Dockerfile's contents: an image built from an older
+# Dockerfile has a different tag, so a change (a new package) gets
+# built instead of silently reusing the stale image.
+IMAGE_NAME = (
+    f"{IMAGE_REPOSITORY}:"
+    f"{hashlib.sha256((DOCKERFILE_DIR / 'Dockerfile').read_bytes()).hexdigest()[:12]}"
+)
 
 DAEMON_WAIT_SECONDS = 90
 DAEMON_POLL_INTERVAL = 2
@@ -148,6 +156,7 @@ def run_python(
     *,
     workspace: Path | None = None,
     scratch_dir: Path | None = None,
+    output_dir: Path | None = None,
     timeout: int = TIMEOUT_SECONDS,
 ) -> SandboxResult:
     ensure_sandbox_image()
@@ -165,6 +174,8 @@ def run_python(
         writable_volumes: list[tuple[str, str]] = []
         if scratch_dir is not None:
             writable_volumes.append((str(scratch_dir), "/scratchpad"))
+        if output_dir is not None:
+            writable_volumes.append((str(output_dir), "/output"))
 
         try:
             result = _docker_run(

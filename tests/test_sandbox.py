@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from llm_harness.sandbox import run_python
 from llm_harness.tools import MAX_OUTPUT_CHARS, execute_tool
@@ -62,3 +63,16 @@ class TestOutputTruncation:
         assert result["exit_code"] == 0
         assert "omitted" in result["stdout"]
         assert len(result["stdout"]) < MAX_OUTPUT_CHARS * 2
+
+
+class TestOutputDir:
+    def test_output_dir_is_writable_and_kept(self, tmp_path: Path) -> None:
+        code = "open('/output/result.txt', 'w').write('kept')\nprint('ok')"
+        result = run_python(code, output_dir=tmp_path)
+        assert result["exit_code"] == 0
+        assert (tmp_path / "result.txt").read_text() == "kept"
+
+    def test_pillow_is_available(self) -> None:
+        result = run_python("import PIL; print('PIL', PIL.__version__)")
+        assert result["exit_code"] == 0
+        assert "PIL" in result["stdout"]

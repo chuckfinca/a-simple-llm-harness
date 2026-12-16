@@ -36,6 +36,7 @@ def execute_tool(
     *,
     workspace: Path | None = None,
     scratch_dir: Path | None = None,
+    output_dir: Path | None = None,
     sandbox_fn: SandboxFunc | None = None,
 ) -> str:
     try:
@@ -45,7 +46,14 @@ def execute_tool(
 
     if name == "run_python":
         fn = sandbox_fn or _docker_run_python
-        result = fn(args.get("code", ""), workspace=workspace, scratch_dir=scratch_dir)
+        mounts: dict[str, Path] = {}
+        # Passed only when set, so sandbox functions written before
+        # output_dir existed keep working.
+        if output_dir is not None:
+            mounts["output_dir"] = output_dir
+        result = fn(
+            args.get("code", ""), workspace=workspace, scratch_dir=scratch_dir, **mounts
+        )
         result["stdout"] = _truncate(result["stdout"])
         result["stderr"] = _truncate(result["stderr"])
         return json.dumps(result)
