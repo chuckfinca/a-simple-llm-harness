@@ -1,87 +1,73 @@
 # A Simple LLM Harness
 
-A minimal agent loop for exploring document workspaces with tool-calling LLMs.
-The model gets one tool — `run_python` — which executes code in a sandboxed
-Docker container with read-only access to workspace files. No framework,
-no vector database, no retrieval pipeline.
+An agent loop that answers questions about a folder of documents. The model gets one tool, `run_python`,
+and reads the files by writing code. The passages it quotes are then checked against the files. There is no vector
+database and no chunking.
 
-## Setup
+Ask it something on [appsimple.io](https://appsimple.io), or
+[read why it works this way](https://appsimple.io/portfolio/llm-harness).
+
+## Use it
+
+```python
+from pathlib import Path
+
+from llm_harness.agent import run_agent_loop
+from llm_harness.citations import process_citations
+from llm_harness.prompt import build_system_prompt
+from llm_harness.tools import TOOL_DEFINITIONS
+
+workspace = Path("test-data/federalist-papers").resolve()
+system = build_system_prompt(base_prompt="Answer from the documents.", workspace=workspace)
+
+run = run_agent_loop(
+    model="...",  # any LiteLLM model that can call tools
+    messages=[
+        {"role": "system", "content": system},
+        {"role": "user", "content": "What does Federalist No. 10 argue about factions?"},
+    ],
+    tools=TOOL_DEFINITIONS,
+    workspace=workspace,
+)
+for event in run:
+    print(event)  # each tool call, its result, then the answer with tokens and cost
+
+answer, sources = process_citations(run.trace.answer, workspace)
+```
+
+The model cites inline, and `process_citations` turns each citation into a footnote and checks it. Given one real
+quote and one invented one, `sources` says which is which:
+
+| quote | matched | line |
+|---|---|---|
+| Liberty is to faction what air is to fire | `True` | 66 |
+| Political parties are the lifeblood of a republic | `False` | `None` |
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/), Docker, and an API key for your model's provider.
 
 ```
+git clone https://github.com/chuckfinca/a-simple-llm-harness
+cd a-simple-llm-harness
 uv sync
-cp .env.example .env   # set LH_MODEL and LH_WORKSPACE
+cp .env.example .env
 uv run python -m llm_harness
 ```
 
-Requires Docker (the sandbox image builds automatically on first use).
+In `.env`, set your key, `LH_MODEL`, `LH_WORKSPACE` (try `test-data/federalist-papers`), and add a line for
+`LH_SYSTEM_PROMPT`, such as `LH_SYSTEM_PROMPT="Answer from the documents."` The sandbox image builds on first use.
 
-## Architecture
+## Good to know
 
-```
-src/llm_harness/
+- **The model's code runs in a container** with no network, a read-only view of your documents, 512 MB of memory and
+  30 seconds per call. Pass `sandbox_fn` to run it somewhere else.
+- **A matched quote is not a proven claim.** Five consecutive words in common count as a match, and a short quote that
+  spans a line break in the file can be missed.
+- **It trades speed for reading.** An answer takes several model calls, up to 30 by default.
+- The terminal app shows raw citations; checking them is up to the code that calls the loop.
 
-  agent.py        Agent loop — calls LLM, executes tools, yields events
-  sandbox.py      Docker container execution
-  tools.py        Tool definitions and dispatch
-  prompt.py       System prompt assembly
-  telemetry.py    Trace and turn dataclasses
-  trace_viewer.py Render traces as HTML
-  types.py        Event types
-  display.py      Terminal output
-```
+`uv run pytest -m "not integration"` runs the tests, which need Docker but no key. [Evals](docs/evals.md) ask real models 25
+questions about four sets of public-domain texts. The reading behind the design is in [docs/research](docs/research).
 
-## Eval
-
-```
-uv run python scripts/collect_traces.py
-uv run python scripts/collect_traces.py --filter highest-revenue
-```
-
-Questions are defined in `test-data/<workspace>/questions.json`, measured
-with code-based assertions. Categories test general capabilities:
-
-| Category | Capability | Example |
-|---|---|---|
-| `single_fact` | Look up one value | Amazon's net income in FY 2025 |
-| `single_doc` | Read one document | Federalist No. 10 on factions |
-| `multi_doc` | Synthesize across files | Highest revenue in dataset |
-| `comparison` | Compare two things | JPMorgan Chase vs UnitedHealth |
-| `enumeration` | Search and list | Countries in Africa |
-| `cross_reference` | Find connections between data points | Tension between Federalist 10 and 51 |
-| `anomaly_detection` | Spot what's unusual | GDP vs human development outlier |
-| `trend_synthesis` | Describe trajectory with causes | Watson's evolving characterization of Holmes |
-| `cited_analysis` | Make claims and cite evidence | Darwin's weakest rebuttal by modern standards |
-| `analysis` | Open-ended analytical commentary | Occupancy trend for exec summary |
-
-Questions run independently by default. Questions in the same **session**
-share message history and scratchpad, so the model builds on prior
-exploration instead of starting fresh. This supports two use cases:
-
-- **Standalone questions** — each gets a clean conversation (the common case
-  for factual retrieval and document Q&A).
-- **Session questions** — a sequence of questions that share context, useful
-  when generating related sections of a report where earlier analysis
-  informs later commentary.
-
-Sessions are defined per-question in `questions.json` via the `session`
-field. Questions without a session run standalone.
-
-Traces save as JSON in `traces/<model>/` with CSV in `traces/results.csv`.
-`notebooks/trace_analysis.ipynb` provides run-over-run dashboards and an
-interactive trace viewer.
-
-### Test data
-
-- `federalist-papers` — 85 files, political philosophy
-- `origin-of-species` — 15 files, natural science
-- `sherlock-holmes` — 24 files, fiction
-- `world-factbook` — 29 files, structured country data
-- `sec-10k` — ~25 files, SEC 10-K annual filings (generated)
-
-## Development
-
-```
-uv run pytest
-uv run ruff check .
-uv run mypy src/
-```
+[MIT](LICENSE)
